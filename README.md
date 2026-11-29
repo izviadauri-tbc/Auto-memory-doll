@@ -10,11 +10,11 @@ controls, or monitoring.
 check the active window. Disconnect the Pico to stop; unplugging can interrupt
 an action, and input already sent cannot be undone.
 
-**Status:** The scripts have not yet been run on a Pico or tested with Windows.
-The user reported the bootloader as `UF2 bootloader v3.0`, model `Raspberry Pi
-RP2`, and board ID `RPI-RP2`. Those identifiers do not establish the exact board
-variant or installed firmware. No firmware was installed. Follow the steps
-below on the other computer after confirming the board model.
+**Status:** The user reported that the previous version worked on their Pico;
+the latest motion and typing changes have not been tested on hardware. The
+reported bootloader was `UF2 bootloader v3.0`, model `Raspberry Pi RP2`, and
+board ID `RPI-RP2`. Those identifiers do not establish the exact board variant
+or installed firmware.
 
 ## What you need
 
@@ -72,8 +72,8 @@ run `git pull` inside the project folder.
    different folder on the computer.
 2. Before copying, edit the project's `code.py` with a plain-text editor.
    Configuration is at the top: `TEXT`, startup delay, delay between sequences,
-   number and extent of mouse excursions, movement duration, pauses, and typing
-   delay. The default startup delay is **30 seconds**. Keep the text within
+   excursion and click-area sizes, curve and dash settings, and typing delays.
+   The default startup delay is **30 seconds**. Keep the text within
    characters supported by a US keyboard. The default sequence is
    `"Hello there; This is a short note. Take care."`
 3. Prepare the harmless test field described below before copying the files:
@@ -88,13 +88,17 @@ run `git pull` inside the project folder.
 
 1. Use one primary display and the Windows **US keyboard layout**. Open a
    harmless blank text field first, and position it so its editable area
-   covers the center of the screen. Close sensitive windows. The Pico cannot
-   detect which application or input field has focus.
+   covers the full configured click area around the center of the screen.
+   Close sensitive windows. The Pico cannot detect which application or
+   input field has focus.
 2. After `code.py` starts, it waits 30 seconds by default, then starts without
    a button press. The pointer first jumps to the midpoint, makes three
-   randomized excursions, stops at the midpoint after each one, clicks once,
-   and types the configured text. After each colon or semicolon, it presses
-   Enter; periods are typed normally. It waits two seconds and repeats.
+   curved excursions with varying speed, stops at the midpoint after each,
+   then moves to a random point near the center and clicks once. It types the
+   configured text, pressing Enter after each period, colon, or semicolon and
+   skipping spaces immediately after those newlines. It pauses briefly after
+   spaces and longer after periods, waits two seconds after the text, and
+   repeats.
 3. **Unplug the Pico to stop.** Unplugging can interrupt movement, a click, or
    typing; the device cannot send a release report after it loses power. Input
    already sent cannot be undone. Finish any file writes before unplugging to
@@ -109,6 +113,24 @@ interpretation can affect the actual pixel. There is no host feedback or window
 verification, so pixel-perfect placement and correct focus are **not**
 guaranteed. If the cursor or text goes to the wrong place, unplug the Pico and
 stop using the automation until you have resolved the cause.
+
+### Calibrate the click area
+
+`CLICK_HALF_WIDTH` and `CLICK_HALF_HEIGHT` in `code.py` set the horizontal and
+vertical **half-size** of the random rectangle in HID units, not centimeters.
+The default values, 900 and 1400, cover 1,801 possible horizontal and 2,801
+vertical integer coordinates. Their physical size depends on the display and
+how Windows maps HID coordinates.
+
+For a rough starting estimate, measure the display's active width and height in
+centimeters. For a desired 2.5 cm wide and 2.5 cm tall click area, set each
+half-size to approximately `32767 * 2.5 / (2 * display_dimension_cm)`.
+For example, a 50 cm wide by 28 cm tall display gives about 819 for
+`CLICK_HALF_WIDTH` and 1463 for `CLICK_HALF_HEIGHT`. These estimates assume the
+HID range maps to the entire display; scaling, multiple monitors, remote
+desktops and other host behavior can change the result. Test with a harmless
+field large enough to contain the area and adjust the settings as needed.
+The mouse excursions can go outside the click area.
 
 ## Remove or recover
 
