@@ -10,7 +10,7 @@ controls, or monitoring.
 check the active window. Disconnect the Pico to stop; unplugging can interrupt
 an action, and input already sent cannot be undone.
 
-**Status:** The user reported that the previous version worked on their Pico;
+**Status:** The user reported an earlier version worked on their Pico;
 the latest motion and typing changes have not been tested on hardware. The
 reported bootloader was `UF2 bootloader v3.0`, model `Raspberry Pi RP2`, and
 board ID `RPI-RP2`. Those identifiers do not establish the exact board variant
@@ -72,10 +72,11 @@ run `git pull` inside the project folder.
    different folder on the computer.
 2. Before copying, edit the project's `code.py` with a plain-text editor.
    Configuration is at the top: `TEXT`, startup delay, delay between sequences,
-   excursion and click-area sizes, curve and dash settings, and typing delays.
-   The default startup delay is **30 seconds**. Keep the text within
-   characters supported by a US keyboard. The default sequence is
-   `"Hello there; This is a short note. Take care."`
+   movement-chain and click-area sizes, movement patterns, and typing delays.
+   `TIME_SCALE = 1.5` makes configured timing approximately 50% longer, so the
+   30-second startup setting becomes **45 seconds**. Movement breaks add time
+   beyond this multiplier. The configured `TEXT` is a Python raw triple-quoted
+   string, so backslashes are preserved; take care when editing its delimiters.
 3. Prepare the harmless test field described below before copying the files:
    CircuitPython can restart `code.py` when files are saved and start the delay.
    Copy this project's `boot.py` and `code.py` to the root of `CIRCUITPY`,
@@ -91,14 +92,16 @@ run `git pull` inside the project folder.
    covers the full configured click area around the center of the screen.
    Close sensitive windows. The Pico cannot detect which application or
    input field has focus.
-2. After `code.py` starts, it waits 30 seconds by default, then starts without
-   a button press. The pointer first jumps to the midpoint, makes three
-   curved excursions with varying speed, stops at the midpoint after each,
-   then moves to a random point near the center and clicks once. It types the
-   configured text, pressing Enter after each period, colon, or semicolon and
-   skipping spaces immediately after those newlines. It pauses briefly after
-   spaces and longer after periods, waits two seconds after the text, and
-   repeats.
+2. After `code.py` starts, it waits 45 seconds by default, then starts without
+   a button press. The pointer first jumps to the midpoint, makes chains of
+   straight, curved and zigzag movements, returning to the midpoint after
+   each chain, then moves to a random point near the center and clicks once.
+   It sends Ctrl+A, releases Ctrl, and presses Right to move the caret to the
+   end; this depends on the target application and the focused field. It types
+   the configured text, occasionally moving the pointer without clicking, and
+   presses Enter three times after the text. Then it waits and repeats.
+   It does not insert Enter or punctuation after periods, colons or semicolons
+   inside the text. Newlines already in `TEXT` are typed as Enter.
 3. **Unplug the Pico to stop.** Unplugging can interrupt movement, a click, or
    typing; the device cannot send a release report after it loses power. Input
    already sent cannot be undone. Finish any file writes before unplugging to
@@ -130,7 +133,25 @@ For example, a 50 cm wide by 28 cm tall display gives about 819 for
 HID range maps to the entire display; scaling, multiple monitors, remote
 desktops and other host behavior can change the result. Test with a harmless
 field large enough to contain the area and adjust the settings as needed.
-The mouse excursions can go outside the click area.
+The movement chains can go outside the click area.
+
+### Text and keyboard limitations
+
+The script sends the configured text without adding or removing supported
+characters. A US keyboard layout cannot type every Unicode character: the
+script replaces unsupported characters with entries from `SYMBOL_SUBSTITUTIONS`
+in `code.py`, or `?` for any other unsupported character. For example, an em
+dash becomes a hyphen, curly quotes become straight quotes, and an ellipsis
+becomes three periods. Replacements do not alter the stored `TEXT`. Each
+distinct substitution and its count is printed to the CircuitPython serial
+console before the startup delay; review that output if exact characters
+matter. Python's raw triple-quoted string preserves backslash characters.
+
+The host application can still change text through auto-indent, autocorrect,
+keyboard layout differences, or interpretation of control keys such as Tab.
+Ctrl+A and Right only place the caret as intended when the correct editable
+field is focused and the application handles those keys normally. Test in a
+harmless field first; the Pico cannot verify focus or resulting text.
 
 ## Remove or recover
 

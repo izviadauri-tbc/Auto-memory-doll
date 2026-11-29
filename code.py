@@ -2,8 +2,9 @@
 
 # Configuration: edit before copying to CIRCUITPY. Use a US keyboard layout.
 STARTUP_DELAY_SECONDS = 30.0
+TIME_SCALE = 1.5
 BETWEEN_SEQUENCES_SECONDS = 2.0
-TEXT = """package ge.tbc.lending.collection.listeners;
+TEXT = r"""package ge.tbc.lending.collection.listeners;
 
 import ge.tbc.lending.collection.data.Constants;
 import io.qameta.allure.Allure;
@@ -231,7 +232,8 @@ public class FailureLogListener implements ITestListener, IInvokedMethodListener
 }
 
 """
-EXCURSIONS = 3
+CHAINS_PER_SEQUENCE = 3
+SEGMENTS_PER_CHAIN = (2, 5)
 MAX_OFFSET = 6000  # Absolute HID units, out of 32767 per axis.
 CLICK_HALF_WIDTH = 900
 CLICK_HALF_HEIGHT = 1400
@@ -239,10 +241,20 @@ MOVE_SECONDS = (0.25, 0.9)
 DASH_SECONDS = (0.08, 0.18)
 DASH_PROBABILITY = 0.3
 CURVE_STRENGTH = (0.2, 0.6)
+ZIGZAG_STRENGTH = (0.1, 0.3)
+ZIGZAG_CYCLES = 3
+TYPE_MOUSE_PROBABILITY = 0.003
 PAUSE_SECONDS = (0.1, 0.5)
 LETTER_DELAY_SECONDS = (0.015, 0.04)
 SPACE_DELAY_SECONDS = (0.08, 0.2)
 SENTENCE_DELAY_SECONDS = (0.35, 0.8)
+SYMBOL_SUBSTITUTIONS = {
+    "\u2013": "-", "\u2014": "-",
+    "\u2018": "'", "\u2019": "'",
+    "\u201c": '"', "\u201d": '"',
+    "\u2026": "...", "\u00a0": " ", "\r": "\n",
+}
+UNSUPPORTED_FALLBACK = "?"
 
 import random
 import struct
@@ -272,31 +284,100 @@ def send_mouse(buttons=0):
     mouse.send_report(struct.pack("<BHH", buttons, x, y))
 
 
-def move_to(target_x, target_y):
+def wait(seconds):
+    time.sleep(seconds * TIME_SCALE)
+
+
+def progress_with_fast_stops(progress):
+    ramp = 0.15
+    peak_speed = 1.0 / (1.0 - ramp)
+    if progress < ramp:
+        return peak_speed * progress * progress / (2.0 * ramp)
+    if progress > 1.0 - ramp:
+        return 1.0 - peak_speed * (1.0 - progress) ** 2 / (2.0 * ramp)
+    return peak_speed * (progress - ramp / 2.0)
+
+
+def move_to(target_x, target_y, pattern):
     global x, y
     start_x, start_y = x, y
     dx, dy = target_x - start_x, target_y - start_y
     curvature = random.uniform(*CURVE_STRENGTH) * random.choice((-1, 1))
     control_x = (start_x + target_x) / 2 - dy * curvature
     control_y = (start_y + target_y) / 2 + dx * curvature
+    zigzag = random.uniform(*ZIGZAG_STRENGTH) * random.choice((-1, 1))
     duration_range = DASH_SECONDS if random.random() < DASH_PROBABILITY else MOVE_SECONDS
-    duration = random.uniform(*duration_range)
+    duration = random.uniform(*duration_range) * TIME_SCALE
     started = time.monotonic()
     while True:
         progress = min(1.0, (time.monotonic() - started) / duration)
-        # Ease along a quadratic curve; the final report lands on the target.
-        eased = progress * progress * (3.0 - 2.0 * progress)
-        remaining = 1.0 - eased
-        x = max(0, min(MAX_COORD, round(
-            remaining * remaining * start_x + 2 * remaining * eased * control_x + eased * eased * target_x
-        )))
-        y = max(0, min(MAX_COORD, round(
-            remaining * remaining * start_y + 2 * remaining * eased * control_y + eased * eased * target_y
-        )))
+        position = progress_with_fast_stops(progress)
+        if pattern == "curve":
+            remaining = 1.0 - position
+            point_x = remaining * remaining * start_x + 2 * remaining * position * control_x + position * position * target_x
+            point_y = remaining * remaining * start_y + 2 * remaining * position * control_y + position * position * target_y
+        else:
+            point_x = start_x + dx * position
+            point_y = start_y + dy * position
+            if pattern == "zigzag":
+                triangle = 2.0 * abs(2.0 * ((position * ZIGZAG_CYCLES) % 1.0) - 1.0) - 1.0
+                envelope = min(1.0, position * 4.0, (1.0 - position) * 4.0)
+                point_x -= dy * zigzag * triangle * envelope
+                point_y += dx * zigzag * triangle * envelope
+        x = max(0, min(MAX_COORD, round(point_x)))
+        y = max(0, min(MAX_COORD, round(point_y)))
         send_mouse()
         if progress >= 1.0:
             return
         time.sleep(MOVE_INTERVAL_SECONDS)
+
+
+def random_pattern():
+    return random.choice(("line", "curve", "zigzag"))
+
+
+def movement_chain(segment_count):
+    dx, dy = 0, 0
+    for _ in range(segment_count):
+        dx = round(dx * 0.55 + random.randint(-MAX_OFFSET, MAX_OFFSET) * 0.45)
+        dy = round(dy * 0.55 + random.randint(-MAX_OFFSET, MAX_OFFSET) * 0.45)
+        target_x = max(0, min(MAX_COORD, max(CENTER - MAX_OFFSET, min(CENTER + MAX_OFFSET, x + dx))))
+        target_y = max(0, min(MAX_COORD, max(CENTER - MAX_OFFSET, min(CENTER + MAX_OFFSET, y + dy))))
+        move_to(target_x, target_y, random_pattern())
+        wait(random.uniform(*PAUSE_SECONDS))
+    move_to(CENTER, CENTER, random_pattern())
+    wait(random.uniform(*PAUSE_SECONDS))
+
+
+def position_caret_at_end():
+    keyboard.press(Keycode.CONTROL, Keycode.A)
+    keyboard.release_all()
+    wait(0.05)
+    keyboard.press(Keycode.RIGHT_ARROW)
+    keyboard.release_all()
+
+
+def get_substitutions():
+    replacements = {}
+    counts = {}
+    supported = layout.ASCII_TO_KEYCODE
+    for character in TEXT:
+        code = ord(character)
+        if code < len(supported) and supported[code]:
+            continue
+        replacements[character] = SYMBOL_SUBSTITUTIONS.get(character, UNSUPPORTED_FALLBACK)
+        counts[character] = counts.get(character, 0) + 1
+    for character, replacement in replacements.items():
+        for output in replacement:
+            code = ord(output)
+            if code >= len(supported) or not supported[code]:
+                raise ValueError("Substitution for U+{:04X} is not supported by the US layout".format(ord(character)))
+        if not replacement:
+            raise ValueError("Substitution for U+{:04X} must not be empty".format(ord(character)))
+        print("Replacing U+{:04X} with {!r} ({} occurrences).".format(
+            ord(character), replacement, counts[character]
+        ))
+    return replacements
 
 
 def run_once():
@@ -304,48 +385,43 @@ def run_once():
     # No host cursor position is available, so the first report may jump.
     x, y = CENTER, CENTER
     send_mouse()
-    time.sleep(random.uniform(*PAUSE_SECONDS))
-    for _ in range(EXCURSIONS):
-        target_x = max(0, min(MAX_COORD, CENTER + random.randint(-MAX_OFFSET, MAX_OFFSET)))
-        target_y = max(0, min(MAX_COORD, CENTER + random.randint(-MAX_OFFSET, MAX_OFFSET)))
-        move_to(target_x, target_y)
-        time.sleep(random.uniform(*PAUSE_SECONDS))
-        move_to(CENTER, CENTER)
-        time.sleep(random.uniform(*PAUSE_SECONDS))
+    wait(random.uniform(*PAUSE_SECONDS))
+    for _ in range(CHAINS_PER_SEQUENCE):
+        movement_chain(random.randint(*SEGMENTS_PER_CHAIN))
     click_x = max(0, min(MAX_COORD, CENTER + random.randint(-CLICK_HALF_WIDTH, CLICK_HALF_WIDTH)))
     click_y = max(0, min(MAX_COORD, CENTER + random.randint(-CLICK_HALF_HEIGHT, CLICK_HALF_HEIGHT)))
-    move_to(click_x, click_y)
-    time.sleep(random.uniform(*PAUSE_SECONDS))
+    move_to(click_x, click_y, random_pattern())
+    wait(random.uniform(*PAUSE_SECONDS))
     try:
         send_mouse(1)
-        time.sleep(0.06)
+        wait(0.06)
     finally:
         send_mouse()
-    line_start = False
+    position_caret_at_end()
     for character in TEXT:
-        if line_start and character == " ":
-            continue
-        layout.write(character)
-        if character in ".:;":
-            keyboard.press(Keycode.ENTER)
-            keyboard.release_all()
-            line_start = True
-        else:
-            line_start = False
-        if character == ".":
-            delay = SENTENCE_DELAY_SECONDS
-        elif character == " ":
-            delay = SPACE_DELAY_SECONDS
-        else:
-            delay = LETTER_DELAY_SECONDS
-        time.sleep(random.uniform(*delay))
+        for output in substitutions.get(character, character):
+            layout.write(output)
+            if output == ".":
+                delay = SENTENCE_DELAY_SECONDS
+            elif output == " ":
+                delay = SPACE_DELAY_SECONDS
+            else:
+                delay = LETTER_DELAY_SECONDS
+            wait(random.uniform(*delay))
+            if random.random() < TYPE_MOUSE_PROBABILITY:
+                movement_chain(random.randint(*SEGMENTS_PER_CHAIN))
+    for _ in range(3):
+        keyboard.press(Keycode.ENTER)
+        keyboard.release_all()
+        wait(0.05)
 
 
+substitutions = get_substitutions()
 print("HID starts automatically after the startup delay. Unplug to stop.")
 try:
-    time.sleep(STARTUP_DELAY_SECONDS)
+    wait(STARTUP_DELAY_SECONDS)
     while True:
         run_once()
-        time.sleep(BETWEEN_SEQUENCES_SECONDS)
+        wait(BETWEEN_SEQUENCES_SECONDS)
 finally:
     keyboard.release_all()
