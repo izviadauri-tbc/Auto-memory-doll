@@ -1,15 +1,15 @@
 # Pico opt-in HID automation
 
 This project uses a Raspberry Pi Pico as a USB mouse and keyboard on Windows.
-It runs only while you hold a physical button. Use it only where automation
+It starts and stops with a physical button. Use it only where automation
 is permitted; it does not bypass authentication, anti-bot controls, or
 monitoring.
 
 **Status:** The scripts have not yet been run on a Pico or tested with Windows.
-The originally connected device appeared as `RPI-RP2` in BOOTSEL mode, but
-its bootloader files could not be read. Its exact board and firmware were not
-confirmed, and no firmware was installed. Follow the steps below on the other
-computer.
+The user reported the bootloader as `UF2 bootloader v3.0`, model `Raspberry Pi
+RP2`, and board ID `RPI-RP2`. Those identifiers do not establish the exact board
+variant or installed firmware. No firmware was installed. Follow the steps
+below on the other computer after confirming the board model.
 
 ## What you need
 
@@ -61,7 +61,7 @@ run `git pull` inside the project folder.
    should be `CIRCUITPY\lib\adafruit_hid`, containing library files such as
    `keyboard.mpy` and `keyboard_layout_us.mpy`.
 
-## 4. Wire the hold-to-run button
+## 4. Wire the toggle button
 
 1. Disconnect the Pico from USB before wiring.
 2. Connect one terminal of a **normally open** momentary pushbutton to `GP15`
@@ -80,8 +80,8 @@ run `git pull` inside the project folder.
    alongside `boot_out.txt`. `boot.py` configures the USB keyboard and
    absolute-coordinate mouse. Do not copy the files to `RPI-RP2`.
 3. Edit `CIRCUITPY\code.py` with a plain-text editor. Configuration is at the
-   top: `TEXT`, startup and arming delays, number and extent of mouse
-   excursions, movement duration, pauses, and typing delay. Keep the text
+   top: `TEXT`, startup delay, button debounce, delay between sequences,
+   number and extent of mouse excursions, movement duration, pauses, and typing delay. Keep the text
    within characters supported by a US keyboard. The default sequence is
    `"Hello there; This is a short note. Take care."`
 4. Save the file, then unplug and reconnect the Pico. A USB restart is required
@@ -93,29 +93,33 @@ run `git pull` inside the project folder.
    harmless blank text field first, and position it so its editable area
    covers the center of the screen. Close sensitive windows. The Pico cannot
    detect which application or input field has focus.
-2. Wait at least 10 seconds after connecting. Release the button if it is held,
-   then press and hold it for two seconds to arm. Keep holding during the
-   sequence. The pointer first jumps to the midpoint, makes three randomized
-   excursions, stops at the midpoint after each one, clicks once, and types the
-   configured text. After each colon or semicolon, it presses Enter; periods
-   are typed normally.
-3. **Release the button to stop promptly**, or unplug the Pico. A release is
-   required before another run; holding after completion does not repeat it.
-   Input already sent cannot be undone.
+2. The device starts **off**. Wait at least 10 seconds after connecting, then
+   release the button. Press it briefly (about half a second) and release it
+   to turn automation **on**. The pointer first jumps to the midpoint, makes
+   three randomized excursions, stops at the midpoint after each one, clicks
+   once, and types the configured text. After each colon or semicolon, it
+   presses Enter; periods are typed normally. It waits two seconds and repeats
+   until turned off.
+3. **Press and release the button again to turn automation off**, or unplug
+   the Pico. Hold each press long enough to pass the configured 50 ms debounce;
+   holding the button does not toggle repeatedly. The program checks for a stop
+   during movement, pauses, and between characters, but a key or click already
+   sent cannot be undone.
 4. Only after the harmless test works, arrange the intended text input in
    **Auto memory doll** at the screen center and repeat. Do not leave the
-   device unattended.
+   device unattended. Press again to stop before leaving the target field.
 
 The Pico sends the exact HID midpoint `(16384, 16384)` for center stops.
 Windows, display scaling, multiple monitors, remote desktops, and host HID
 interpretation can affect the actual pixel. There is no host feedback or window
 verification, so pixel-perfect placement and correct focus are **not**
-guaranteed. If the cursor or text goes to the wrong place, release the button
-and stop using the automation until you have resolved the cause.
+guaranteed. If the cursor or text goes to the wrong place, press the button
+again or unplug the Pico, and stop using the automation until you have
+resolved the cause.
 
 ## Remove or recover
 
-- To stop, release the button or unplug the Pico.
+- To stop, press the button again or unplug the Pico.
 - To remove the automation, open `CIRCUITPY`, delete `code.py` and `boot.py`
   or restore your backups, and unplug and reconnect. Keep the backups.
 - If `CIRCUITPY` does not appear, disconnect the Pico and hold BOOTSEL while
