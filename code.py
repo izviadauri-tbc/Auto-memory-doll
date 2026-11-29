@@ -3,7 +3,234 @@
 # Configuration: edit before copying to CIRCUITPY. Use a US keyboard layout.
 STARTUP_DELAY_SECONDS = 30.0
 BETWEEN_SEQUENCES_SECONDS = 2.0
-TEXT = """The happiness of your life depends upon the quality of your thoughts. Everything we hear is an opinion, not a fact. Everything we see is a perspective, not the truth. If you are distressed by anything external, the pain is not due to the thing itself, but to your estimate of it; and this you have the power to revoke at any moment. When you arise in the morning, think of what a precious privilege it is to be alive - to breathe, to think, to enjoy, to love. It never ceases to amaze me: we all love ourselves more than other people, but care more about their opinions than our own. The object of life is not to be on the side of the majority, but to escape finding oneself in the ranks of the insane. The opinion of 10,000 men is of no value if none of them know anything about the subject. The things you think about determine the quality of your mind. Your soul takes on the color of your thoughts.Think of all the years passed by in which you said to yourself: I'll do it tomorrow, and how the gods have again and again granted you periods of grace of which you have not availed yourself. It is time to realize that you are a member of the Universe, that you are born of Nature itself, and to know that a limit has been set to your time. Use every moment wisely, to perceive your inner refulgence, or 'twill be gone and nevermore within your reach. Do not be wise in words - be wise in deeds. There is but one thing of real value - to cultivate truth and justice, and to live without anger in the midst of lying and unjust men. You always own the option of having no opinion. There is never any need to get worked up or to trouble your soul about things you can't control. These things are not asking to be judged by you. Leave them alone. Live a good life. If there are gods and they are just, then they will not care how devout you have been, but will welcome you based on the virtues you have lived by. If there are gods, but unjust, then you should not want to worship them. If there are no gods, then you will be gone, but will have lived a noble life that will live on in the memories of your loved ones. What we do in life ripples in eternity. Your days are numbered. Use them to throw open the windows of your soul to the sun. If you do not, the sun will soon set, and you with it. Adapt yourself to the life you have been given; and truly love the people with whom destiny has surrounded you. Waste no more time arguing what a good man should be. Be one. It is not death that a man should fear, but he should fear never beginning to live. Say to yourself in the early morning: I shall meet today ungrateful, violent, treacherous, envious, uncharitable men. All of these things have come upon them through ignorance of real good and ill... I can neither be harmed by any of them, for no man will involve me in wrong, nor can I be angry with my kinsman or hate him; for we have come into the world to work together. Our life is what our thoughts make it. Give yourself a gift: the present moment. The best revenge is not to be like your enemy. Death smiles at us all, all a man can do is smile back. Life is short. Do not forget about the most important things in our life, living for other people and doing good for them."""
+TEXT = """package ge.tbc.lending.collection.listeners;
+
+import ge.tbc.lending.collection.data.Constants;
+import io.qameta.allure.Allure;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.testng.IInvokedMethod;
+import org.testng.IInvokedMethodListener;
+import org.testng.ITestListener;
+import org.testng.ITestResult;
+
+import java.io.File;
+import java.io.FileWriter;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+
+/**
+ * Combined TestNG listener that:
+ *  - Uses IInvokedMethodListener.afterInvocation() to attach failure details to Allure
+ *    BEFORE Allure closes its own test lifecycle context.
+ *  - Uses ITestListener callbacks for SLF4J / file logging.
+ */
+public class FailureLogListener implements ITestListener, IInvokedMethodListener {
+
+    private static final Logger logger = LoggerFactory.getLogger(FailureLogListener.class);
+    private static final String LOGS_DIR = "logs/test-failures";
+    private static final DateTimeFormatter TIMESTAMP_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss");
+
+    // ---------------------------------------------------------------
+    // IInvokedMethodListener — fires BEFORE Allure closes the context
+    // ---------------------------------------------------------------
+
+    @Override
+    public void beforeInvocation(IInvokedMethod method, ITestResult testResult) {
+        // nothing needed before
+    }
+
+    @Override
+    public void afterInvocation(IInvokedMethod method, ITestResult testResult) {
+        if (!Constants.DEBUGGING_MODE) return;
+
+        // Only act on actual @Test methods that failed
+        if (!method.isTestMethod()) {
+            return;
+        }
+        if (testResult.getStatus() != ITestResult.FAILURE) {
+            return;
+        }
+
+        String className  = testResult.getTestClass().getRealClass().getSimpleName();
+        String methodName = testResult.getMethod().getMethodName();
+        Throwable throwable = testResult.getThrowable();
+
+        // Allure lifecycle is still open here — attachment succeeds
+        attachFailureToAllure(className, methodName, throwable);
+    }
+
+    // ---------------------------------------------------------------
+    // ITestListener — used for SLF4J / file logging only
+    // ---------------------------------------------------------------
+
+    @Override
+    public void onTestStart(ITestResult result) {
+        if (!Constants.DEBUGGING_MODE) return;
+        logger.info(" TEST STARTED: {}.{}",
+                result.getTestClass().getRealClass().getSimpleName(),
+                result.getMethod().getMethodName());
+    }
+
+    @Override
+    public void onTestSuccess(ITestResult result) {
+        if (!Constants.DEBUGGING_MODE) return;
+        logger.info(" TEST PASSED: {}.{} ({}ms)",
+                result.getTestClass().getRealClass().getSimpleName(),
+                result.getMethod().getMethodName(),
+                result.getEndMillis() - result.getStartMillis());
+    }
+
+    @Override
+    public void onTestFailure(ITestResult result) {
+        if (!Constants.DEBUGGING_MODE) return;
+
+        String className  = result.getTestClass().getRealClass().getSimpleName();
+        String methodName = result.getMethod().getMethodName();
+        Throwable throwable = result.getThrowable();
+
+        logger.error(" TEST FAILED: {}.{} ({}ms)",
+                className, methodName,
+                result.getEndMillis() - result.getStartMillis());
+
+        if (throwable != null) {
+            logger.error("Failure reason: {}", throwable.getMessage());
+            logger.error("Stack trace:", throwable);
+        }
+
+        // File log only (Allure attachment is handled in afterInvocation above)
+        saveFailureLogToFile(className, methodName, throwable);
+    }
+
+    @Override
+    public void onTestSkipped(ITestResult result) {
+        String className  = result.getTestClass().getRealClass().getSimpleName();
+        String methodName = result.getMethod().getMethodName();
+        String reason = describeSkipReason(result);
+
+        logger.warn(" TEST SKIPPED: {}.{} - reason: {}", className, methodName, reason);
+        saveSkipLogToFile(className, methodName, reason, result.getThrowable());
+    }
+
+    @Override
+    public void onTestFailedButWithinSuccessPercentage(ITestResult result) {
+        if (!Constants.DEBUGGING_MODE) return;
+        logger.warn(" TEST FAILED WITHIN SUCCESS PERCENTAGE: {}.{}",
+                result.getTestClass().getRealClass().getSimpleName(),
+                result.getMethod().getMethodName());
+    }
+
+    // ---------------------------------------------------------------
+    // Private helpers
+    // ---------------------------------------------------------------
+
+    private void attachFailureToAllure(String className, String methodName, Throwable throwable) {
+        if (throwable == null) {
+            return;
+        }
+        try {
+            String fullStackTrace = getStackTraceAsString(throwable);
+            Allure.addAttachment(
+                    "Failure Details - " + className + "." + methodName,
+                    "text/plain",
+                    "Failure Message:\n" + throwable.getMessage()
+                            + "\n\nStack Trace:\n" + fullStackTrace
+            );
+        } catch (Exception e) {
+            logger.error("Failed to attach failure details to Allure: {}", e.getMessage());
+        }
+    }
+
+    private void saveFailureLogToFile(String className, String methodName, Throwable throwable) {
+        try {
+            File dir = new File(LOGS_DIR);
+            if (!dir.exists()) {
+                dir.mkdirs();
+            }
+
+            String timestamp = LocalDateTime.now().format(TIMESTAMP_FORMATTER);
+            String fileName = className + "_" + methodName + "_" + timestamp + ".log";
+            File logFile = new File(dir, fileName);
+
+            try (FileWriter fw = new FileWriter(logFile)) {
+                fw.write("=== TEST FAILURE LOG ===\n");
+                fw.write("Timestamp : " + LocalDateTime.now() + "\n");
+                fw.write("Test Class: " + className + "\n");
+                fw.write("Test Method: " + methodName + "\n\n");
+
+                if (throwable != null) {
+                    fw.write("Failure Message:\n");
+                    fw.write(throwable.getMessage() + "\n\n");
+                    fw.write("Stack Trace:\n");
+                    fw.write(getStackTraceAsString(throwable));
+                } else {
+                    fw.write("No throwable captured.\n");
+                }
+            }
+
+            logger.info("Failure log saved to: {}", logFile.getAbsolutePath());
+        } catch (IOException e) {
+            logger.error("Failed to save failure log file: {}", e.getMessage());
+        }
+    }
+
+    private String describeSkipReason(ITestResult result) {
+        Throwable throwable = result.getThrowable();
+        if (throwable != null && throwable.getMessage() != null) {
+            return throwable.getMessage();
+        }
+        StringBuilder sb = new StringBuilder();
+        String[] dependsOn = result.getMethod().getMethodsDependedUpon();
+        if (dependsOn != null && dependsOn.length > 0) {
+            sb.append("depends on: ").append(String.join(", ", dependsOn)).append("; ");
+        }
+        String[] groups = result.getMethod().getGroupsDependedUpon();
+        if (groups != null && groups.length > 0) {
+            sb.append("depends on groups: ").append(String.join(", ", groups)).append("; ");
+        }
+        sb.append("no exception captured (possible causes: failed dependency/config method, "
+                + "or unused scheduled scenario retry placeholder)");
+        return sb.toString();
+    }
+
+    private void saveSkipLogToFile(String className, String methodName, String reason, Throwable throwable) {
+        try {
+            File dir = new File("logs/test-skips");
+            if (!dir.exists()) {
+                dir.mkdirs();
+            }
+            String timestamp = LocalDateTime.now().format(TIMESTAMP_FORMATTER);
+            File logFile = new File(dir, className + "_" + methodName + "_" + timestamp + ".log");
+
+            try (FileWriter fw = new FileWriter(logFile)) {
+                fw.write("=== TEST SKIPPED LOG ===\n");
+                fw.write("Timestamp : " + LocalDateTime.now() + "\n");
+                fw.write("Test Class: " + className + "\n");
+                fw.write("Test Method: " + methodName + "\n");
+                fw.write("Skip reason: " + reason + "\n");
+                if (throwable != null) {
+                    fw.write("\nStack Trace:\n");
+                    fw.write(getStackTraceAsString(throwable));
+                }
+            }
+            logger.info("Skip log saved to: {}", logFile.getAbsolutePath());
+        } catch (IOException e) {
+            logger.error("Failed to save skip log file: {}", e.getMessage());
+        }
+    }
+
+    private String getStackTraceAsString(Throwable throwable) {
+        StringWriter sw = new StringWriter();
+        throwable.printStackTrace(new PrintWriter(sw));
+        return sw.toString();
+    }
+}
+
+"""
 EXCURSIONS = 3
 MAX_OFFSET = 6000  # Absolute HID units, out of 32767 per axis.
 CLICK_HALF_WIDTH = 900
